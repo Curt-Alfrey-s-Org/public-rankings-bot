@@ -212,12 +212,11 @@ Alternative nginx configuration available at:
 nginx-config/rankings-bot.conf
 ```
 
-To use with your own server:
-1. Copy `nginx-config/rankings-bot.conf` to `/etc/nginx/sites-available/rankings-bot`
-2. Create symlink: `sudo ln -s /etc/nginx/sites-available/rankings-bot /etc/nginx/sites-enabled/rankings-bot`
-3. Test config: `sudo nginx -t`
-4. Reload nginx: `sudo systemctl reload nginx`
-5. Obtain the certificate with `sudo certbot certonly --webroot -w /var/www/certbot -d rankings.probilliardssoftware.com` after an HTTP-only site passes `nginx -t`. Do not use `certbot --nginx`. Install this file's port 443 server only after `fullchain.pem` exists.
+To use with your own server, load the HTTP bootstrap before the TLS file. `rankings-bot.conf` includes a port 443 server that requires `live/rankings.probilliardssoftware.com/fullchain.pem`. `certbot certonly` does not rewrite `ssl_certificate` and does not reload nginx. Do not use `certbot --nginx`.
+1. Copy `nginx-config/rankings-bot-http.conf` to `/etc/nginx/sites-available/rankings-bot` and symlink it into `sites-enabled`. That file serves `/.well-known/acme-challenge/` only and does not proxy the app.
+2. `sudo nginx -t && sudo systemctl reload nginx`
+3. `sudo mkdir -p /var/www/certbot && sudo certbot certonly --webroot -w /var/www/certbot -d rankings.probilliardssoftware.com`
+4. After `fullchain.pem` exists, install `nginx-config/rankings-bot.conf` (same `server_name` and `live/rankings.probilliardssoftware.com` path), then `sudo nginx -t && sudo systemctl reload nginx`
 
 ---
 
@@ -358,22 +357,19 @@ curl http://your-server:8003/api/health
 ### Step 5: Configure Subdomain (Optional)
 If using nginx:
 ```bash
-# Copy nginx config
-sudo cp nginx-config/rankings-bot.conf /etc/nginx/sites-available/
-
-# Enable site
-sudo ln -s /etc/nginx/sites-available/rankings-bot \
-           /etc/nginx/sites-enabled/
-
-# Test and reload
-sudo nginx -t
-sudo systemctl reload nginx
-
-# Certificate via webroot. Do not use certbot --nginx.
-# Load an HTTP server that serves /.well-known/acme-challenge/ and pass nginx -t
-# before this file's port 443 server (it requires fullchain.pem).
+# HTTP bootstrap first. It serves the ACME challenge only and does not proxy the app.
 sudo mkdir -p /var/www/certbot
+sudo cp nginx-config/rankings-bot-http.conf /etc/nginx/sites-available/rankings-bot
+sudo ln -sfn /etc/nginx/sites-available/rankings-bot /etc/nginx/sites-enabled/rankings-bot
+sudo nginx -t && sudo systemctl reload nginx
+
+# Issue the cert. Do not use certbot --nginx. certonly does not edit nginx.
 sudo certbot certonly --webroot -w /var/www/certbot -d rankings.probilliardssoftware.com
+
+# TLS server only after live/rankings.probilliardssoftware.com/fullchain.pem exists.
+# server_name and the ssl_certificate path use that same name.
+sudo cp nginx-config/rankings-bot.conf /etc/nginx/sites-available/rankings-bot
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ---
