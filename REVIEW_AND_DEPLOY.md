@@ -217,7 +217,7 @@ To use with your own server:
 2. Create symlink: `sudo ln -s /etc/nginx/sites-available/rankings-bot /etc/nginx/sites-enabled/rankings-bot`
 3. Test config: `sudo nginx -t`
 4. Reload nginx: `sudo systemctl reload nginx`
-5. Set up SSL with certbot: `sudo certbot --nginx -d rankings.probilliardssoftware.com`
+5. Obtain the certificate with `sudo certbot certonly --webroot -w /var/www/certbot -d rankings.probilliardssoftware.com` after an HTTP-only site passes `nginx -t`. Do not use `certbot --nginx`. Install this file's port 443 server only after `fullchain.pem` exists.
 
 ---
 
@@ -369,8 +369,11 @@ sudo ln -s /etc/nginx/sites-available/rankings-bot \
 sudo nginx -t
 sudo systemctl reload nginx
 
-# Setup SSL (certbot)
-sudo certbot --nginx -d rankings.probilliardssoftware.com
+# Certificate via webroot. Do not use certbot --nginx.
+# Load an HTTP server that serves /.well-known/acme-challenge/ and pass nginx -t
+# before this file's port 443 server (it requires fullchain.pem).
+sudo mkdir -p /var/www/certbot
+sudo certbot certonly --webroot -w /var/www/certbot -d rankings.probilliardssoftware.com
 ```
 
 ---
