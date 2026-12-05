@@ -212,11 +212,11 @@ Alternative nginx configuration available at:
 nginx-config/rankings-bot.conf
 ```
 
-To use with your own server, load the HTTP bootstrap before the TLS file. `rankings-bot.conf` includes a port 443 server that requires `live/rankings.probilliardssoftware.com/fullchain.pem`. `certbot certonly` does not rewrite `ssl_certificate` and does not reload nginx. Do not use `certbot --nginx`.
+To use with your own server, load the HTTP bootstrap before the TLS file. `rankings-bot.conf` includes a port 443 server that requires `live/probilliardssoftware.com/fullchain.pem`. That is the directory certbot writes when the apex is the first `-d`. The same certificate also names `www.probilliardssoftware.com` and `rankings.probilliardssoftware.com`, and `server_name` lists those three hosts. `certbot certonly` does not rewrite `ssl_certificate` and does not reload nginx. Do not use `certbot --nginx`.
 1. Copy `nginx-config/rankings-bot-http.conf` to `/etc/nginx/sites-available/rankings-bot` and symlink it into `sites-enabled`. That file serves `/.well-known/acme-challenge/` only and does not proxy the app.
 2. `sudo nginx -t && sudo systemctl reload nginx`
-3. `sudo mkdir -p /var/www/certbot && sudo certbot certonly --webroot -w /var/www/certbot -d rankings.probilliardssoftware.com`
-4. After `fullchain.pem` exists, install `nginx-config/rankings-bot.conf` (same `server_name` and `live/rankings.probilliardssoftware.com` path), then `sudo nginx -t && sudo systemctl reload nginx`
+3. `sudo mkdir -p /var/www/certbot && sudo certbot certonly --webroot -w /var/www/certbot -d probilliardssoftware.com -d www.probilliardssoftware.com -d rankings.probilliardssoftware.com`
+4. After `live/probilliardssoftware.com/fullchain.pem` exists, install `nginx-config/rankings-bot.conf`, then `sudo nginx -t && sudo systemctl reload nginx`
 
 ---
 
@@ -363,11 +363,14 @@ sudo cp nginx-config/rankings-bot-http.conf /etc/nginx/sites-available/rankings-
 sudo ln -sfn /etc/nginx/sites-available/rankings-bot /etc/nginx/sites-enabled/rankings-bot
 sudo nginx -t && sudo systemctl reload nginx
 
-# Issue the cert. Do not use certbot --nginx. certonly does not edit nginx.
-sudo certbot certonly --webroot -w /var/www/certbot -d rankings.probilliardssoftware.com
+# Issue the cert. The first -d is the live/ directory. Do not use certbot --nginx.
+sudo certbot certonly --webroot -w /var/www/certbot \
+  -d probilliardssoftware.com \
+  -d www.probilliardssoftware.com \
+  -d rankings.probilliardssoftware.com
 
-# TLS server only after live/rankings.probilliardssoftware.com/fullchain.pem exists.
-# server_name and the ssl_certificate path use that same name.
+# TLS server only after live/probilliardssoftware.com/fullchain.pem exists.
+# server_name lists the same three hosts.
 sudo cp nginx-config/rankings-bot.conf /etc/nginx/sites-available/rankings-bot
 sudo nginx -t && sudo systemctl reload nginx
 ```
