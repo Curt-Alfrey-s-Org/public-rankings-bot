@@ -216,7 +216,7 @@ To use with your own server, load the HTTP bootstrap before the TLS file. `ranki
 1. Copy `nginx-config/rankings-bot-http.conf` to `/etc/nginx/sites-available/rankings-bot` and symlink it into `sites-enabled`. That file serves `/.well-known/acme-challenge/` only and does not proxy the app.
 2. `sudo nginx -t && sudo systemctl reload nginx`
 3. `sudo mkdir -p /var/www/certbot && sudo certbot certonly --webroot -w /var/www/certbot -d probilliardssoftware.com -d www.probilliardssoftware.com -d rankings.probilliardssoftware.com`
-4. After `live/probilliardssoftware.com/fullchain.pem` exists, install `nginx-config/rankings-bot.conf` only if `openssl list -tls1_3 -tls-groups` shows `X25519MLKEM768`. If it does not, stop. OpenSSL 3.5 or newer is required, and the port 443 server stays uninstalled. On success, set `ssl_conf_command Groups X25519MLKEM768;` (no other group on that line), then `sudo nginx -t && sudo systemctl reload nginx`.
+4. After `live/probilliardssoftware.com/fullchain.pem` exists, test a copy of `nginx-config/rankings-bot.conf` with `Groups X25519MLKEM768` before that copy replaces the enabled HTTP site. `nginx -t` uses nginx's own library. If the test fails, leave the HTTP bootstrap in place and stop. Do not add another group on that line.
 
 ---
 
@@ -369,17 +369,30 @@ sudo certbot certonly --webroot -w /var/www/certbot \
   -d www.probilliardssoftware.com \
   -d rankings.probilliardssoftware.com
 
-# TLS server only after live/probilliardssoftware.com/fullchain.pem exists,
-# and only when this OpenSSL has the hybrid group. server_name lists the
-# same three hosts. Do not copy the port 443 file if the probe fails.
+# TLS server only after live/probilliardssoftware.com/fullchain.pem exists.
+# server_name lists the same three hosts. Test the TLS file before it
+# replaces the enabled HTTP site. nginx -t uses nginx's own library.
 if ! openssl list -tls1_3 -tls-groups 2>/dev/null | grep -q X25519MLKEM768; then
   echo "OpenSSL 3.5 or newer is required for the hybrid key exchange (X25519MLKEM768)."
   echo "The port 443 server was not installed."
   exit 1
 fi
-sudo cp nginx-config/rankings-bot.conf /etc/nginx/sites-available/rankings-bot
-sudo sed -i 's|^[[:space:]]*# TLS_GROUPS_LINE$|    ssl_conf_command Groups X25519MLKEM768;|' /etc/nginx/sites-available/rankings-bot
-sudo nginx -t && sudo systemctl reload nginx
+sudo sed 's|^[[:space:]]*# TLS_GROUPS_LINE$|    ssl_conf_command Groups X25519MLKEM768;|' nginx-config/rankings-bot.conf \
+  | sudo tee /tmp/rankings-bot.tls >/dev/null
+printf '%s\n' 'worker_processes 1;' 'error_log /var/log/nginx/rankings-tls-candidate.err;' \
+  'pid /run/nginx-rankings-tls-candidate.pid;' 'events { worker_connections 64; }' \
+  'http {' '  include /tmp/rankings-bot.tls;' '}' | sudo tee /tmp/nginx-rankings-tls-test.conf >/dev/null
+if ! sudo nginx -t -c /tmp/nginx-rankings-tls-test.conf; then
+  echo "nginx -t failed. The HTTP bootstrap was left in place. The port 443 server was not installed."
+  exit 1
+fi
+sudo cp /tmp/rankings-bot.tls /etc/nginx/sites-available/rankings-bot
+if ! sudo nginx -t; then
+  sudo cp nginx-config/rankings-bot-http.conf /etc/nginx/sites-available/rankings-bot
+  echo "nginx -t failed. The HTTP bootstrap was restored."
+  exit 1
+fi
+sudo systemctl reload nginx
 ```
 
 ---
