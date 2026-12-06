@@ -377,16 +377,25 @@ if ! openssl list -tls1_3 -tls-groups 2>/dev/null | grep -q X25519MLKEM768; then
   echo "The port 443 server was not installed."
   exit 1
 fi
-sudo sed 's|^[[:space:]]*# TLS_GROUPS_LINE$|    ssl_conf_command Groups X25519MLKEM768;|' nginx-config/rankings-bot.conf \
-  | sudo tee /tmp/rankings-bot.tls >/dev/null
+tls=$(mktemp)
+testconf=$(mktemp)
+if [[ ! -f "$tls" || -L "$tls" || ! -f "$testconf" || -L "$testconf" ]]; then
+  echo "refusing a temp path that is not a regular file"
+  exit 1
+fi
+sed 's|^[[:space:]]*# TLS_GROUPS_LINE$|    ssl_conf_command Groups X25519MLKEM768;|' nginx-config/rankings-bot.conf > "$tls"
 printf '%s\n' 'worker_processes 1;' 'error_log /var/log/nginx/rankings-tls-candidate.err;' \
   'pid /run/nginx-rankings-tls-candidate.pid;' 'events { worker_connections 64; }' \
-  'http {' '  include /tmp/rankings-bot.tls;' '}' | sudo tee /tmp/nginx-rankings-tls-test.conf >/dev/null
-if ! sudo nginx -t -c /tmp/nginx-rankings-tls-test.conf; then
+  'http {' "  include $tls;" '}' > "$testconf"
+if [[ -L "$tls" || ! -f "$tls" || -L "$testconf" || ! -f "$testconf" ]]; then
+  echo "refusing a temp path that is not a regular file"
+  exit 1
+fi
+if ! sudo nginx -t -c "$testconf"; then
   echo "nginx -t failed. The HTTP bootstrap was left in place. The port 443 server was not installed."
   exit 1
 fi
-sudo cp /tmp/rankings-bot.tls /etc/nginx/sites-available/rankings-bot
+sudo cp -- "$tls" /etc/nginx/sites-available/rankings-bot
 if ! sudo nginx -t; then
   sudo cp nginx-config/rankings-bot-http.conf /etc/nginx/sites-available/rankings-bot
   echo "nginx -t failed. The HTTP bootstrap was restored."
