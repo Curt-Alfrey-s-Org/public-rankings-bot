@@ -383,25 +383,28 @@ if [[ ! -f "$tls" || -L "$tls" || ! -f "$testconf" || -L "$testconf" ]]; then
   echo "refusing a temp path that is not a regular file"
   exit 1
 fi
-sed 's|^[[:space:]]*# TLS_GROUPS_LINE$|    ssl_conf_command Groups X25519MLKEM768;|' nginx-config/rankings-bot.conf > "$tls"
+if ! sed 's|^[[:space:]]*# TLS_GROUPS_LINE$|    ssl_conf_command Groups X25519MLKEM768;|' nginx-config/rankings-bot.conf > "$tls"; then
+  echo "sed failed. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+if [[ -L "$tls" || ! -f "$tls" || ! -s "$tls" ]]; then
+  echo "refusing an empty TLS candidate. sites-available and sites-enabled were not changed."
+  exit 1
+fi
 printf '%s\n' 'worker_processes 1;' 'error_log /var/log/nginx/rankings-tls-candidate.err;' \
   'pid /run/nginx-rankings-tls-candidate.pid;' 'events { worker_connections 64; }' \
   'http {' "  include $tls;" '}' > "$testconf"
-if [[ -L "$tls" || ! -f "$tls" || -L "$testconf" || ! -f "$testconf" ]]; then
-  echo "refusing a temp path that is not a regular file"
+if [[ -L "$testconf" || ! -f "$testconf" || ! -s "$testconf" ]]; then
+  echo "refusing an empty test wrapper. sites-available and sites-enabled were not changed."
   exit 1
 fi
+# This nginx -t uses a private config. It does not point sites-enabled at the candidate.
 if ! sudo nginx -t -c "$testconf"; then
-  echo "nginx -t failed. The HTTP bootstrap was left in place. The port 443 server was not installed."
+  echo "nginx -t failed. sites-available and sites-enabled were not changed."
   exit 1
 fi
 sudo cp -- "$tls" /etc/nginx/sites-available/rankings-bot
-if ! sudo nginx -t; then
-  sudo cp nginx-config/rankings-bot-http.conf /etc/nginx/sites-available/rankings-bot
-  echo "nginx -t failed. The HTTP bootstrap was restored."
-  exit 1
-fi
-sudo systemctl reload nginx
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ---
