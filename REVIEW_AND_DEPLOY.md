@@ -216,7 +216,7 @@ To use with your own server, load the HTTP bootstrap before the TLS file. `ranki
 1. Copy `nginx-config/rankings-bot-http.conf` to `/etc/nginx/sites-available/rankings-bot` and symlink it into `sites-enabled`. That file serves `/.well-known/acme-challenge/` only and does not proxy the app.
 2. `sudo nginx -t && sudo systemctl reload nginx`
 3. `sudo mkdir -p /var/www/certbot && sudo certbot certonly --webroot -w /var/www/certbot -d probilliardssoftware.com -d www.probilliardssoftware.com -d rankings.probilliardssoftware.com`
-4. After `live/probilliardssoftware.com/fullchain.pem` exists, test a copy of `nginx-config/rankings-bot.conf` with `Groups X25519MLKEM768` before that copy replaces the enabled HTTP site. `nginx -t` uses nginx's own library. If the test fails, leave the HTTP bootstrap in place and stop. Do not add another group on that line.
+4. After `live/probilliardssoftware.com/fullchain.pem` exists, require an uncommented `ssl_conf_command Groups X25519MLKEM768;` line and stop if `# TLS_GROUPS_LINE` is still there. Run a full `nginx -t` of the real config, including the other enabled sites, before that copy replaces the live site. If the test fails, leave `sites-available` and `sites-enabled` unchanged. Do not add another group on that line.
 
 ---
 
@@ -378,8 +378,9 @@ if ! openssl list -tls1_3 -tls-groups 2>/dev/null | grep -q X25519MLKEM768; then
   exit 1
 fi
 tls=$(mktemp)
+sitedir=$(mktemp -d)
 testconf=$(mktemp)
-if [[ ! -f "$tls" || -L "$tls" || ! -f "$testconf" || -L "$testconf" ]]; then
+if [[ ! -f "$tls" || -L "$tls" || ! -d "$sitedir" || -L "$sitedir" || ! -f "$testconf" || -L "$testconf" ]]; then
   echo "refusing a temp path that is not a regular file"
   exit 1
 fi
@@ -391,20 +392,56 @@ if [[ -L "$tls" || ! -f "$tls" || ! -s "$tls" ]]; then
   echo "refusing an empty TLS candidate. sites-available and sites-enabled were not changed."
   exit 1
 fi
-printf '%s\n' 'worker_processes 1;' 'error_log /var/log/nginx/rankings-tls-candidate.err;' \
-  'pid /run/nginx-rankings-tls-candidate.pid;' 'events { worker_connections 64; }' \
-  'http {' "  include $tls;" '}' > "$testconf"
-if [[ -L "$testconf" || ! -f "$testconf" || ! -s "$testconf" ]]; then
-  echo "refusing an empty test wrapper. sites-available and sites-enabled were not changed."
+# Comments in the candidate contain the same text. Only an uncommented line counts.
+# A missed sed leaves the marker and must fail before any live file changes.
+if grep -q '^[[:space:]]*#[[:space:]]*TLS_GROUPS_LINE[[:space:]]*$' "$tls" \
+   || ! grep -q '^[[:space:]]*ssl_conf_command Groups X25519MLKEM768;[[:space:]]*$' "$tls"; then
+  echo "Groups line was not written. sites-available and sites-enabled were not changed."
   exit 1
 fi
-# This nginx -t uses a private config. It does not point sites-enabled at the candidate.
+if [[ ! -f /etc/nginx/nginx.conf ]]; then
+  echo "nginx.conf is missing. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+shopt -s nullglob
+for site in /etc/nginx/sites-enabled/*; do
+  name=$(basename -- "$site")
+  if [[ "$name" == "rankings-bot" ]]; then
+    continue
+  fi
+  ln -s -- "$site" "$sitedir/$name"
+done
+cp -- "$tls" "$sitedir/rankings-bot"
+if ! grep -q 'include[[:space:]][^;]*sites-enabled[^;]*;' /etc/nginx/nginx.conf; then
+  echo "could not find the sites-enabled include. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+sed 's|include[[:space:]][^;]*sites-enabled[^;]*;|include '"$sitedir"'/*;|' /etc/nginx/nginx.conf > "$testconf"
+if [[ -L "$testconf" || ! -s "$testconf" ]] || ! grep -F "include $sitedir/*;" "$testconf" >/dev/null; then
+  echo "refusing a test config that does not include the candidate. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+# Full nginx -t of the real config, including the other enabled sites.
+# sites-available and sites-enabled are still unchanged.
 if ! sudo nginx -t -c "$testconf"; then
   echo "nginx -t failed. sites-available and sites-enabled were not changed."
   exit 1
 fi
+prev=$(mktemp)
+had_prev=0
+if [[ -e /etc/nginx/sites-available/rankings-bot && ! -L /etc/nginx/sites-available/rankings-bot ]]; then
+  sudo cp -- /etc/nginx/sites-available/rankings-bot "$prev"
+  had_prev=1
+fi
 sudo cp -- "$tls" /etc/nginx/sites-available/rankings-bot
-sudo nginx -t && sudo systemctl reload nginx
+if ! sudo nginx -t; then
+  if [[ "$had_prev" -eq 1 && -s "$prev" && ! -L "$prev" ]]; then
+    sudo cp -- "$prev" /etc/nginx/sites-available/rankings-bot
+  fi
+  echo "nginx -t failed. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+sudo systemctl reload nginx
 ```
 
 ---
