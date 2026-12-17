@@ -87,7 +87,8 @@ android {
     }
     signingConfigs {
         // debug.keystore is no longer committed (review 2026-09-25). Generate it locally
-        // (see docs/CHANGELOG_20260925_SECURITY_REVIEW_FOLLOWUP.md) or copy ~/.android/debug.keystore here.
+        // with RSA-3072 (not RSA-2048). RSA is not post-quantum. See
+        // docs/CHANGELOG_20260925_SECURITY_REVIEW_FOLLOWUP.md. Or copy ~/.android/debug.keystore here.
         if (project.hasProperty('RANKINGSBOT_UPLOAD_STORE_FILE')) {
             release {
                 storeFile file(RANKINGSBOT_UPLOAD_STORE_FILE)

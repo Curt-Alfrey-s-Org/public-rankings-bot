@@ -84,8 +84,10 @@ API-key middleware registered). Nothing from PR #21 is reverted.
 7. **Android developers:** create a local debug keystore before `run-android`, e.g. copy
    `~/.android/debug.keystore` (Android Studio creates it) to `android/app/debug.keystore`, or
    generate one with `keytool -genkeypair -v -keystore android/app/debug.keystore -alias
-   androiddebugkey -keyalg RSA -keysize 2048 -validity 10000` using the store/key passwords from
-   `signingConfigs.debug` in `android/app/build.gradle`. For releases, put
+   androiddebugkey -keyalg RSA -keysize 3072 -validity 10000` using the store/key passwords from
+   `signingConfigs.debug` in `android/app/build.gradle`. RSA-2048 is below the CNSA 1.0
+   minimum (RSA-3072). RSA is not post-quantum; this debug key is only a bridge until
+   Android's apksigner accepts ML-DSA. For releases, put
    `RANKINGSBOT_UPLOAD_STORE_FILE/STORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD` in
    `~/.gradle/gradle.properties` (never commit them).
 

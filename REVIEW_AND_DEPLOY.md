@@ -212,12 +212,11 @@ Alternative nginx configuration available at:
 nginx-config/rankings-bot.conf
 ```
 
-To use with your own server:
-1. Copy `nginx-config/rankings-bot.conf` to `/etc/nginx/sites-available/rankings-bot`
-2. Create symlink: `sudo ln -s /etc/nginx/sites-available/rankings-bot /etc/nginx/sites-enabled/rankings-bot`
-3. Test config: `sudo nginx -t`
-4. Reload nginx: `sudo systemctl reload nginx`
-5. Set up SSL with certbot: `sudo certbot --nginx -d rankings.probilliardssoftware.com`
+To use with your own server, load the HTTP bootstrap before the TLS file. `rankings-bot.conf` includes a port 443 server that requires `live/probilliardssoftware.com/fullchain.pem`. That is the directory certbot writes when the apex is the first `-d`. The same certificate also names `www.probilliardssoftware.com` and `rankings.probilliardssoftware.com`, and `server_name` lists those three hosts. `certbot certonly` does not rewrite `ssl_certificate` and does not reload nginx. Do not use `certbot --nginx`.
+1. Copy `nginx-config/rankings-bot-http.conf` to `/etc/nginx/sites-available/rankings-bot` and symlink it into `sites-enabled`. That file serves `/.well-known/acme-challenge/` only and does not proxy the app.
+2. `sudo nginx -t && sudo systemctl reload nginx`
+3. `sudo mkdir -p /var/www/certbot && sudo certbot certonly --webroot -w /var/www/certbot -d probilliardssoftware.com -d www.probilliardssoftware.com -d rankings.probilliardssoftware.com`
+4. After `live/probilliardssoftware.com/fullchain.pem` exists, require an uncommented `ssl_conf_command Groups X25519MLKEM768;` line and stop if `# TLS_GROUPS_LINE` is still there. Run a full `nginx -t` of the real config, including the other enabled sites, before that copy replaces the live site. Put that test file under `/etc/nginx` so relative includes resolve there, do not replace `/etc/nginx/nginx.conf`, and delete the test file afterward. If the test fails, leave `sites-available` and `sites-enabled` unchanged. Do not add another group on that line.
 
 ---
 
@@ -358,19 +357,112 @@ curl http://your-server:8003/api/health
 ### Step 5: Configure Subdomain (Optional)
 If using nginx:
 ```bash
-# Copy nginx config
-sudo cp nginx-config/rankings-bot.conf /etc/nginx/sites-available/
+# HTTP bootstrap first. It serves the ACME challenge only and does not proxy the app.
+sudo mkdir -p /var/www/certbot
+sudo cp nginx-config/rankings-bot-http.conf /etc/nginx/sites-available/rankings-bot
+sudo ln -sfn /etc/nginx/sites-available/rankings-bot /etc/nginx/sites-enabled/rankings-bot
+sudo nginx -t && sudo systemctl reload nginx
 
-# Enable site
-sudo ln -s /etc/nginx/sites-available/rankings-bot \
-           /etc/nginx/sites-enabled/
+# Issue the cert. The first -d is the live/ directory. Do not use certbot --nginx.
+sudo certbot certonly --webroot -w /var/www/certbot \
+  -d probilliardssoftware.com \
+  -d www.probilliardssoftware.com \
+  -d rankings.probilliardssoftware.com
 
-# Test and reload
-sudo nginx -t
+# TLS server only after live/probilliardssoftware.com/fullchain.pem exists.
+# server_name lists the same three hosts. Test the TLS file before it
+# replaces the enabled HTTP site. nginx -t uses nginx's own library.
+if ! openssl list -tls1_3 -tls-groups 2>/dev/null | grep -q X25519MLKEM768; then
+  echo "OpenSSL 3.5 or newer is required for the hybrid key exchange (X25519MLKEM768)."
+  echo "The port 443 server was not installed."
+  exit 1
+fi
+tls=$(mktemp)
+sitedir=$(mktemp -d)
+if [[ ! -f "$tls" || -L "$tls" || ! -d "$sitedir" || -L "$sitedir" ]]; then
+  echo "refusing a temp path that is not a regular file"
+  exit 1
+fi
+if ! sed 's|^[[:space:]]*# TLS_GROUPS_LINE$|    ssl_conf_command Groups X25519MLKEM768;|' nginx-config/rankings-bot.conf > "$tls"; then
+  echo "sed failed. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+if [[ -L "$tls" || ! -f "$tls" || ! -s "$tls" ]]; then
+  echo "refusing an empty TLS candidate. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+# Comments in the candidate contain the same text. Only an uncommented line counts.
+# A missed sed leaves the marker and must fail before any live file changes.
+if grep -q '^[[:space:]]*#[[:space:]]*TLS_GROUPS_LINE[[:space:]]*$' "$tls" \
+   || ! grep -q '^[[:space:]]*ssl_conf_command Groups X25519MLKEM768;[[:space:]]*$' "$tls"; then
+  echo "Groups line was not written. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+if [[ ! -f /etc/nginx/nginx.conf ]]; then
+  echo "nginx.conf is missing. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+shopt -s nullglob
+for site in /etc/nginx/sites-enabled/*; do
+  name=$(basename -- "$site")
+  if [[ "$name" == "rankings-bot" ]]; then
+    continue
+  fi
+  ln -s -- "$site" "$sitedir/$name"
+done
+cp -- "$tls" "$sitedir/rankings-bot"
+if ! grep -q 'include[[:space:]][^;]*sites-enabled[^;]*;' /etc/nginx/nginx.conf; then
+  echo "could not find the sites-enabled include. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+# The test file stays under /etc/nginx so relative includes resolve there.
+# It is not the live nginx.conf, and it is removed after the test.
+testconf=$(sudo mktemp /etc/nginx/rankings-tls-test.XXXXXXXX.conf)
+if [[ -z "$testconf" || -L "$testconf" || ! -f "$testconf" || "$testconf" == /etc/nginx/nginx.conf || "$testconf" != /etc/nginx/* ]]; then
+  echo "refusing a test config outside /etc/nginx or in place of nginx.conf. sites-available and sites-enabled were not changed."
+  if [[ -n "$testconf" && "$testconf" != /etc/nginx/nginx.conf ]]; then
+    sudo rm -f -- "$testconf"
+  fi
+  exit 1
+fi
+if ! sed 's|include[[:space:]][^;]*sites-enabled[^;]*;|include '"$sitedir"'/*;|' /etc/nginx/nginx.conf | sudo tee "$testconf" >/dev/null; then
+  sudo rm -f -- "$testconf"
+  echo "could not write the test config. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+if [[ -L "$testconf" || ! -s "$testconf" || "$testconf" == /etc/nginx/nginx.conf ]] || ! sudo grep -F "include $sitedir/*;" "$testconf" >/dev/null; then
+  sudo rm -f -- "$testconf"
+  echo "refusing a test config that does not include the candidate. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+# Full nginx -t of the real config, including the other enabled sites.
+# sites-available and sites-enabled are still unchanged.
+if ! sudo nginx -t -c "$testconf"; then
+  sudo rm -f -- "$testconf"
+  echo "nginx -t failed. sites-available and sites-enabled were not changed."
+  exit 1
+fi
+sudo rm -f -- "$testconf"
+site=/etc/nginx/sites-available/rankings-bot
+prevdir=$(mktemp -d)
+had_prev=0
+if [[ -L "$site" || -e "$site" ]]; then
+  sudo cp -a --no-dereference -- "$site" "$prevdir/rankings-bot"
+  had_prev=1
+fi
+# Replace the path itself. Do not follow a symlink into another file.
+sudo cp --remove-destination -- "$tls" "$site"
+if ! sudo nginx -t; then
+  sudo rm -f -- "$site"
+  if [[ "$had_prev" -eq 1 ]]; then
+    sudo cp -a --no-dereference -- "$prevdir/rankings-bot" "$site"
+    echo "nginx -t failed. The rejected TLS config was removed and the previous file was restored."
+  else
+    echo "nginx -t failed. The rejected TLS config was removed."
+  fi
+  exit 1
+fi
 sudo systemctl reload nginx
-
-# Setup SSL (certbot)
-sudo certbot --nginx -d rankings.probilliardssoftware.com
 ```
 
 ---
